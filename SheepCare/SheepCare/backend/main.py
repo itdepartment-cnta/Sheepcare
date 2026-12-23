@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 _AUTO_SYNC_INTERVAL = int(os.environ.get("AUTO_SYNC_INTERVAL_MINUTES", "15")) * 60
 
 # Versión de la aplicación: la de la API y la de /api/health son la misma.
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 
 
 def _run_auto_sync() -> None:

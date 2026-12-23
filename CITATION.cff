@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use this software or its models, please cite it as below."
 type: software
 title: "SheepCare Edge: estrus detection and milk quality models for sheep"
-version: v1.5.0
-date-released: "2026-12-02"
+version: v1.5.1
+date-released: "2026-12-23"
 license: GPL-3.0-only
 repository-code: "https://github.com/itdepartment-cnta/Sheepcare"
 abstract: >-
