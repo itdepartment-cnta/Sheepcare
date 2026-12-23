@@ -85,6 +85,42 @@ cd ..
 python -m uvicorn backend.main:app --reload --port 8000
 ```
 
+## Deployment with Docker Compose
+
+The Edge version can also be deployed with Docker. This starts SheepCare together with PostgreSQL, GateKeeper, Farm Calendar, the Weather and Reporting services and MongoDB. The installer described above does not require Docker.
+
+Requirements: Git, PowerShell and [Docker Desktop](https://www.docker.com/products/docker-desktop/). Run these commands from the folder that contains `docker-compose.yml`:
+
+```powershell
+git clone https://github.com/itdepartment-cnta/Sheepcare.git
+cd Sheepcare/SheepCare/SheepCare
+
+# 1. Download the OpenAgri components
+.\setup_farmcalendar.ps1
+.\setup_gatekeeper.ps1
+.\setup_weather.ps1
+.\setup_reporting.ps1
+
+# 2. Create .env with random secrets
+.\docker\generate-env.ps1
+
+# 3. Build and start
+docker compose up -d --build
+```
+
+SheepCare is served at http://localhost:8000 and Farm Calendar at http://localhost:8002. Sign in with `ADMIN_USER` and `ADMIN_PASSWORD` from the generated `.env` file. The ports are only published on localhost.
+
+Weather data needs an OpenWeatherMap API key, which is entered in the application settings.
+
+Stop the services with `docker compose down`; the data is kept in Docker volumes.
+
+On networks that inspect TLS traffic (corporate firewalls), build the base images first and add the override file:
+
+```powershell
+.\docker\build-ca-images.ps1
+docker compose -f docker-compose.yml -f docker-compose.corp-ca.yml up -d --build
+```
+
 ## Building the installer
 
 The `installer/build-release.ps1` script orchestrates the full build:
