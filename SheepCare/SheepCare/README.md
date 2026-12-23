@@ -33,17 +33,14 @@ Data is persisted in a local SQLite database (for SheepCare) and a local Postgre
 - [PyInstaller](https://pyinstaller.org) (`pip install pyinstaller`)
 - [Inno Setup 6](https://jrsoftware.org/isdl.php) (to compile the installer)
 
-### ML model
+### ML models
 
-The estrus detection model (`models/estrus_clasification.joblib`) is **not included in this repository** as it is proprietary to CNTA.
+The models used by the application are included in this repository:
 
-To run the application you must place the file at:
-
-```
-models/estrus_clasification.joblib
-```
-
-Contact the CNTA development team to obtain the model file.
+| Model | File |
+|---|---|
+| Estrus detection | `models/estrus_clasification.joblib` |
+| Milk quality (somatic cell count) | `models/milk_quality_scc.joblib` |
 
 ## Development setup
 
