@@ -1,0 +1,2 @@
+# Los scripts que se ejecutan dentro de los contenedores necesitan finales de linea LF
+*.sh text eol=lf
