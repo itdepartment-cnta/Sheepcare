@@ -1,106 +1,188 @@
-# ============================================================================
-# SHEEPCARE MVP — Docker Compose
-# Orquesta tres servicios: backend, frontend y OpenAgri Farm Calendar.
+# SHEEPCARE Edge en Docker: mismos servicios que el instalador de Windows.
 #
-# Uso:
-#   1. .\setup_farmcalendar.ps1      (clona OpenAgri Farm Calendar)
-#   2. docker compose up -d          (levanta todo)
-#   3. http://localhost:5173/        (frontend)
-#   4. http://localhost:8000/docs    (backend API docs)
-#   5. http://localhost:8002/        (Farm Calendar web UI)
-# ============================================================================
+#   1. .\setup_farmcalendar.ps1, .\setup_gatekeeper.ps1, .\setup_weather.ps1, .\setup_reporting.ps1
+#   2. .\docker\generate-env.ps1      (crea .env con claves aleatorias)
+#   3. docker compose up -d --build
+#   4. http://localhost:8000  (SheepCare)   http://localhost:8002  (Farm Calendar)
+#
+# Los puertos solo se publican en localhost.
+
+name: sheepcare-edge
 
 services:
-  # ── Backend (FastAPI) ─────────────────────────────────────────────────
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+    environment:
+      SHEEPCARE_DB_PATH: /app/backend/data/sheepcare.db
+      FARMCALENDAR_API_URL: http://farmcalendar:8002/api/v1/
+      FARMCALENDAR_JWT_SECRET: ${JWT_SECRET:?ejecuta docker/generate-env.ps1}
+      WEATHER_API_URL: http://weather:8003
+      WEATHER_JWT_KEY: ${WEATHER_JWT_SECRET:?}
+      REPORTING_API_URL: http://reporting:8004
+      OPENWEATHERMAP_KEY_FILE: /keys/openweathermap.key
+      REQUESTS_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
     volumes:
       - sheepcare_data:/app/backend/data
-    environment:
-      - SHEEPCARE_DB_PATH=/app/backend/data/sheepcare.db
-      - FARMCALENDAR_API_URL=http://farmcalendar:8002/api/v1/
-      - REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
-    restart: unless-stopped
-    networks:
-      - sheepcare_net
-
-  # ── Frontend (React + Nginx) ─────────────────────────────────────────
-  frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-    ports:
-      - "5173:80"
+      - keys:/keys
     depends_on:
-      - backend
+      - farmcalendar
     restart: unless-stopped
-    networks:
-      - sheepcare_net
 
-  # ── OpenAgri Farm Calendar (Django) ──────────────────────────────────
-  # Requisito: ejecutar primero .\setup_farmcalendar.ps1 para clonar el repo
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      FC_DB_PASSWORD: ${FC_DB_PASSWORD:?}
+      GK_DB_PASSWORD: ${GK_DB_PASSWORD:?}
+      RP_DB_PASSWORD: ${RP_DB_PASSWORD:?}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./docker/postgres-init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      # -h 127.0.0.1: durante la inicializacion solo escucha por socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  gatekeeper:
+    build:
+      context: ./gatekeeper
+    ports:
+      - "127.0.0.1:8001:8001"
+    environment:
+      DATABASE_URL: postgres://gatekeeper:${GK_DB_PASSWORD:?}@db:5432/gatekeeper
+      JWT_SIGNING_KEY: ${JWT_SECRET:?}
+      JWT_ALG: HS256
+      DJANGO_SECRET_KEY: ${GK_DJANGO_SECRET:?}
+      DJANGO_DEBUG: "False"
+      APP_HOST: 0.0.0.0
+      APP_PORT: "8001"
+      EXTRA_ALLOWED_HOSTS: gatekeeper
+      INTERNAL_GK_URL: http://127.0.0.1:8001/
+      FARM_CALENDAR_API: http://farmcalendar:8002/api/
+      FARM_CALENDAR_POST_AUTH: http://localhost:8002/post_auth/
+      DJANGO_SUPERUSER_USERNAME: ${ADMIN_USER:?}
+      DJANGO_SUPERUSER_EMAIL: ${ADMIN_EMAIL:?}
+      DJANGO_SUPERUSER_PASSWORD: ${ADMIN_PASSWORD:?}
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        mkdir -p logs &&
+        python manage.py migrate --noinput &&
+        (python manage.py createsuperuser --noinput || true) &&
+        python manage.py collectstatic --noinput &&
+        exec python run_waitress.py
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
   farmcalendar:
     build:
       context: ./farmcalendar
-    depends_on:
-      farmcalendar-db:
-        condition: service_healthy
-    env_file:
-      - ./farmcalendar/.env
-    environment:
-      - DJANGO_SETTINGS_MODULE=farm_calendar.settings
-      - PYTHONUNBUFFERED=1
-      - GATEKEEPER_LOGIN_URL=
-      - EXTRA_ALLOWED_HOSTS=farmcalendar,localhost,127.0.0.1
-      - APP_HOST=0.0.0.0
-      - APP_PORT=8002
-      - POSTGRES_HOST=farmcalendar-db
-      - POSTGRES_DB=farm_calendar
-      - POSTGRES_PORT=5432
-      - CSRF_TRUSTED_ORIGINS=http://localhost:5173,http://localhost:8002,http://localhost,http://127.0.0.1:5173,http://127.0.0.1:8002
-      - LOGIN_REDIRECT_URL=/calendar/
     ports:
-      - "8002:8002"
-    volumes:
-      - farmcalendar_static:/var/www/static
-    working_dir: /var/www
-    command: >
-      sh -c "
-        python manage.py migrate --noinput &&
-        python create_default_user.py &&
-        python manage.py runserver 0.0.0.0:8002
-      "
-    restart: unless-stopped
-    networks:
-      - sheepcare_net
-
-  # ── Farm Calendar Database (PostgreSQL) ─────────────────────────────
-  farmcalendar-db:
-    image: postgres:16-alpine
-    env_file:
-      - ./farmcalendar/.env
+      - "127.0.0.1:8002:8002"
     environment:
-      - POSTGRES_DB=farm_calendar
-    volumes:
-      - farmcalendar_pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U farmcalendar -d farm_calendar" ]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: farm_calendar
+      POSTGRES_USER: farmcalendar
+      POSTGRES_PASSWORD: ${FC_DB_PASSWORD:?}
+      APP_HOST: 0.0.0.0
+      APP_PORT: "8002"
+      JWT_SIGNING_KEY: ${JWT_SECRET:?}
+      JWT_COOKIE_NAME: OpenAgriAuth
+      DJANGO_SECRET_KEY: ${FC_DJANGO_SECRET:?}
+      EXTRA_ALLOWED_HOSTS: farmcalendar
+      GATEKEEPER_LOGIN_URL: http://localhost:8001/login/
+      GATEKEEPER_LOGOUT_API_URL: http://gatekeeper:8001/api/logout/
+      GATEKEEPER_API_LOGIN_URL: http://gatekeeper:8001/api/login/
+      GATEKEEPER_ENDPOINT_REG_URL: http://gatekeeper:8001/api/register_service/
+      FARMCALENDAR_GATEKEEPER_USER: farmcalendar-service
+      FARMCALENDAR_GATEKEEPER_PASSWORD: ${FC_GK_PASSWORD:?}
+      DJANGO_SUPERUSER_USERNAME: ${ADMIN_USER:?}
+      DJANGO_SUPERUSER_EMAIL: ${ADMIN_EMAIL:?}
+      DJANGO_SUPERUSER_PASSWORD: ${ADMIN_PASSWORD:?}
+    working_dir: /var/www
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p logs &&
+        python manage.py migrate --noinput &&
+        (python manage.py createsuperuser --noinput || true) &&
+        python manage.py collectstatic --noinput &&
+        exec python run_waitress.py
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
-    networks:
-      - sheepcare_net
+
+  mongo:
+    image: mongo:4
+    volumes:
+      - mongo_data:/data/db
+    restart: unless-stopped
+
+  weather:
+    build:
+      context: ./weather
+      dockerfile: Dockerfile.x86_64
+    environment:
+      WEATHER_SRV_PORT: "8003"
+      WEATHER_SRV_HOSTNAME: weather
+      EXTRA_ALLOWED_HOSTS: weather,localhost
+      JWT_KEY: ${WEATHER_JWT_SECRET:?}
+      ALGORITHM: HS256
+      DISABLE_AUTH: "false"
+      WEATHER_SRV_DATABASE_URI: mongodb://mongo:27017
+      WEATHER_SRV_DATABASE_NAME: openagridb
+      WEATHER_SRV_OPENWEATHERMAP_API_KEY_FILE: /keys/openweathermap.key
+    volumes:
+      - keys:/keys:ro
+    entrypoint: ["uvicorn", "--host", "0.0.0.0", "--port", "8003", "src.main:create_app"]
+    command: []
+    depends_on:
+      - mongo
+    restart: unless-stopped
+
+  reporting:
+    build:
+      context: ./reporting
+    environment:
+      REPORTING_SERVICE_NAME: reporting
+      REPORTING_SERVICE_PORT: "8004"
+      REPORTING_USING_GATEKEEPER: "false"
+      REPORTING_BACKEND_CORS_ORIGINS: '["http://localhost:8000"]'
+      REPORTING_POSTGRES_HOST: db
+      REPORTING_POSTGRES_PORT: "5432"
+      REPORTING_POSTGRES_DB: reporting
+      REPORTING_POSTGRES_USER: reporting
+      REPORTING_POSTGRES_PASSWORD: ${RP_DB_PASSWORD:?}
+      JWT_SIGNING_KEY: ${REPORTING_JWT_SECRET:?}
+      JWT_ACCESS_TOKEN_EXPIRATION_TIME: "60"
+      PDF_DIRECTORY: /tmp/reports/
+      REPORTING_PDF_RETENTION_HOURS: "1"
+      REPORTING_PDF_CLEANUP_INTERVAL_MINUTES: "15"
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        mkdir -p /tmp/reports &&
+        alembic upgrade head &&
+        exec uvicorn --host 0.0.0.0 --port 8004 --app-dir=app main:app
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   sheepcare_data:
-  farmcalendar_static:
-  farmcalendar_pgdata:
-
-networks:
-  sheepcare_net:
-    driver: bridge
+  keys:
+  pg_data:
+  mongo_data:

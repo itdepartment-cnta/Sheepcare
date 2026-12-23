@@ -1,0 +1,24 @@
+# Opcional: redes con inspeccion TLS. Ejecutar antes docker/build-ca-images.ps1.
+services:
+  backend:
+    build:
+      additional_contexts:
+        "node:22-alpine": docker-image://sheepcare-ca/node:22-alpine
+        "python:3.13-slim": docker-image://sheepcare-ca/python:3.13-slim
+  gatekeeper:
+    build:
+      additional_contexts:
+        "python:3.12": docker-image://sheepcare-ca/python:3.12
+  farmcalendar:
+    build:
+      additional_contexts:
+        "python:3.12": docker-image://sheepcare-ca/python:3.12
+  weather:
+    build:
+      additional_contexts:
+        "python:3.12": docker-image://sheepcare-ca/python:3.12
+        "python:3.12-slim": docker-image://sheepcare-ca/python:3.12-slim
+  reporting:
+    build:
+      additional_contexts:
+        "python:3.12": docker-image://sheepcare-ca/python:3.12

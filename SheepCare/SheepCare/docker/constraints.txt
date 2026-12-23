@@ -1,0 +1,6 @@
+# Versiones con las que se ejecutan los modelos .joblib en el entorno actual.
+scikit-learn==1.9.1
+numpy==2.3.2
+scipy==1.18.1
+joblib==1.6.0
+pandas==3.0.2
